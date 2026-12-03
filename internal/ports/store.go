@@ -69,6 +69,7 @@ type AuditEntry struct {
 	ObservedStage  *domain.Stage `json:"observedStage,omitempty"`
 	LinkID         *uuid.UUID    `json:"linkId,omitempty"`
 	LinkRevision   int           `json:"linkRevision,omitempty"`
+	IntentAttempt  int           `json:"intentAttempt,omitempty"`
 	Completion     Completion    `json:"completion,omitempty"`
 	Evidence       string        `json:"evidence,omitempty"`
 }

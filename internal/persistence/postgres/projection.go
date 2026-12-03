@@ -132,20 +132,21 @@ func appendOutbox(ctx context.Context, tx pgx.Tx, scope ports.Scope, event domai
 
 func appendAudit(ctx context.Context, tx pgx.Tx, scope ports.Scope, work ports.Work, at time.Time, action, reason string, observed *domain.Stage) error {
 	var linkID *uuid.UUID
-	var linkRevision *int
+	var linkRevision, intentAttempt *int
 	var completion ports.Completion
 	var evidence string
 	if work.Intent != nil {
 		linkID = &work.Intent.Link.ID
 		linkRevision = &work.Intent.Link.Revision
+		intentAttempt = &work.Intent.Attempt
 		completion = work.Intent.Completion
 		evidence = work.Intent.Evidence
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO audit_entries (source_account, target_account, event_id, organization_id, deal_id,
-		recorded_at, attempt, action, status, reason, observed_stage, link_id, link_revision, completion, evidence)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		recorded_at, attempt, action, status, reason, observed_stage, link_id, link_revision, intent_attempt, completion, evidence)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 		scope.SourceAccount, scope.TargetAccount, work.Event.EventID, work.Event.Data.OrganizationID, work.Event.Data.DealID,
-		databaseTime(at), work.Attempt, action, work.Status, reason, observed, linkID, linkRevision, completion, evidence)
+		databaseTime(at), work.Attempt, action, work.Status, reason, observed, linkID, linkRevision, intentAttempt, completion, evidence)
 	return err
 }
 

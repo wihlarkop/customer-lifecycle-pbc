@@ -48,8 +48,9 @@ func (s *Session) ActiveLink(ctx context.Context, organizationID uuid.UUID) (por
 const linkFields = `link_id, revision, organization_id, source_ref, target_ref, approved_by, approved_at`
 
 func activeLink(ctx context.Context, db rowQuerier, scope ports.Scope, organizationID uuid.UUID) (ports.Link, error) {
+	// In a transaction, keep an approved revision active through the commit.
 	return scanLink(db.QueryRow(ctx, `SELECT `+linkFields+` FROM identity_links
-		WHERE source_account=$1 AND target_account=$2 AND organization_id=$3 AND active`,
+		WHERE source_account=$1 AND target_account=$2 AND organization_id=$3 AND active FOR SHARE`,
 		scope.SourceAccount, scope.TargetAccount, organizationID))
 }
 

@@ -59,7 +59,7 @@ func (r *Reader) Audit(ctx context.Context, eventID, org uuid.UUID) ([]ports.Aud
 		return nil, errors.New("audit requires one event or organization ID")
 	}
 	rows, err := r.conn.Query(ctx, `SELECT event_id, organization_id, deal_id, recorded_at, attempt, action,
-		status, reason, observed_stage, link_id, COALESCE(link_revision,0), completion, evidence
+		status, reason, observed_stage, link_id, COALESCE(link_revision,0), COALESCE(intent_attempt,0), completion, evidence
 		FROM audit_entries WHERE source_account=$1 AND target_account=$2
 			AND (event_id=$3 OR organization_id=$4) ORDER BY audit_id`,
 		r.scope.SourceAccount, r.scope.TargetAccount, nullableID(eventID), nullableID(org))
@@ -69,7 +69,7 @@ func (r *Reader) Audit(ctx context.Context, eventID, org uuid.UUID) ([]ports.Aud
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ports.AuditEntry, error) {
 		var entry ports.AuditEntry
 		err := row.Scan(&entry.EventID, &entry.OrganizationID, &entry.DealID, &entry.At, &entry.Attempt, &entry.Action,
-			&entry.Status, &entry.Reason, &entry.ObservedStage, &entry.LinkID, &entry.LinkRevision, &entry.Completion, &entry.Evidence)
+			&entry.Status, &entry.Reason, &entry.ObservedStage, &entry.LinkID, &entry.LinkRevision, &entry.IntentAttempt, &entry.Completion, &entry.Evidence)
 		entry.At = entry.At.UTC()
 		return entry, err
 	})
