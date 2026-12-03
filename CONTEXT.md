@@ -47,7 +47,7 @@ A classification of progression through an agreed relationship lifecycle, under 
 _Avoid_: Treating a vendor's configured stage labels as the universal vocabulary.
 
 **Lifecycle assessment**:
-The current relationship stage of a person or organization under a named classification policy.
+A relationship stage observed or assessed under a named classification policy; the runnable projection represents only the last successful workflow observation, not live CRM freshness.
 
 **Affiliation**:
 A person's relationship with an organization, independent of the person's identity.
@@ -58,6 +58,12 @@ A customer who actively recommends or supports the business.
 **Commercial evidence**:
 A fact that may support a customer classification, such as a won deal, signed contract, or completed purchase; each fact retains its own meaning.
 
+**Approved identity link**:
+A steward-authorized association of scoped records with a canonical identity; an exact domain is candidate evidence only and never authority to mutate.
+
+**Reconciliation**:
+Evaluation of current authoritative evidence in response to a notification, not proof of a particular historical transition.
+
 ## Working assumptions
 
-The scoped B2B model assumes one managed sales account corresponds to one organization; account is not a separate canonical entity in this scope. The glossary is a working proposal for Sales and Marketing approval. For the exercise, the closed-won workflow recognizes customer progression for the marketing lifecycle projection; it does not assert that a contract was signed or a purchase completed.
+The scoped B2B model assumes one managed sales account corresponds to one organization; account is not a separate canonical entity in this scope. The glossary and closed-won-to-customer rule are provisional exercise assumptions, not actual company approval. Sales and Marketing business owners must approve eligibility and stage semantics before production. For the exercise, a current eligible won deal may promote an approved linked company in the marketing lifecycle; it does not establish contract signature, completed purchase or advocacy. Marketing owns lifecycle observations and manual overrides. One configured pair of CRM tenants is in scope.
