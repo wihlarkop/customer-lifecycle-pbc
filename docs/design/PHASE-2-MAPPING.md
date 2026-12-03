@@ -1,6 +1,6 @@
-# Customer Identity & Lifecycle — Schema, Ownership and Mapping (working design)
+# Customer Identity & Lifecycle — Schema, Ownership and Mapping
 
-Assignment scope: a B2B capability with one managed commercial account per organization and a closed-won vertical slice. This is working design material; only the marked slice will be implemented. Vendor names below are confined to mapping and operations documentation.
+Assignment scope: one configured Salesforce organization–HubSpot portal pair, a B2B capability with one managed commercial account per organization and a closed-won vertical slice. All exercised enum/field configuration is fixture-only; account-specific internal metadata is validated before real enablement. This is working design material; only the marked slice will be implemented. Vendor names below are confined to mapping and operations documentation.
 
 ## Canonical schema v1
 
@@ -11,12 +11,12 @@ Assignment scope: a B2B capability with one managed commercial account per organ
 | Affiliation | personId: UUID; organizationId: UUID; primary: bool? | Design only; multiple possible per person |
 | Deal | id: UUID; organizationId: UUID; title: string?; outcome: DealOutcome | Slice |
 | Lead | id: UUID; personId: UUID?; organizationId: UUID?; capturedAt: Instant?; status: LeadStatus? | Design only; unresolved references permitted |
-| LifecycleAssessment | subject: Organization or Person reference; stage: RelationshipStage?; policyId: string; policyVersion: positive integer; assessedAt: Instant | Organization only in slice |
+| LifecycleAssessment | subject: Organization or Person reference; stage: RelationshipStage? (verified observation only); policyId: string; policyVersion: positive integer; assessedAt: Instant | Organization only in slice |
 | QualificationAssessment | subject: Organization, Person or Lead reference; context: marketing or sales; result: qualified or not_qualified; assessedAt: Instant? | Design only |
 | CommercialEvidence | organizationId: UUID; kind: deal_won, contract_signed or purchase_completed; occurredAt: Instant?; related canonical reference if known | Won deal only in slice |
 
 - DealOutcome: open, won, lost. Open intentionally collapses multiple pipeline steps; inconsistent/unknown metadata is a mapping error, not an outcome.
-- RelationshipStage: prospect, qualified, evaluating, customer, advocate. An explicitly empty source stage maps to no assigned stage (null), distinct from an unsupported or unreadable value, which is a mapping error and blocks lifecycle mutation.
+- RelationshipStage: prospect, qualified, evaluating, customer, advocate. Only a verified explicitly empty/null source property maps to no assigned stage; missing/omitted/unreadable or unconfigured values are errors. Default Other is recognized but outside the approved progression, so it blocks. A successful confirmed projection contains customer or advocate; absent confirmed row is not an unset observation.
 - LeadStatus: captured, under_review, converted, closed; mappings depend on agreed source workflow definitions and must not imply qualification.
 - UUIDs are opaque, PBC-owned and stable; external identifiers and source checkpoints exist only in private cross-reference/adapter metadata. Instants use UTC/RFC 3339.
 - Missing attributes remain unknown; absence is not false. Customer classifications are policy-specific, and a won deal is not evidence that a contract was signed or a purchase completed.
@@ -33,15 +33,15 @@ Assignment scope: a B2B capability with one managed commercial account per organ
 | Sales qualification and sales lead status | Sales / Salesforce | Distinct from marketing qualification; future lead workflow only. |
 | Deal identity, associated organization and outcome | Sales / Salesforce | Other CRM observations may reveal disagreement but cannot change commercial outcome. |
 | Marketing lifecycle before customer and advocacy facts | Marketing / HubSpot | Read as observed progression under a mapped, approved policy. |
-| Cross-system lifecycle policy and confirmed canonical projection | Sales and Marketing approve policy; PBC owns execution/projection | Eligible won deal promotes matching organization to customer without downgrade, only under exercise policy. Preserve later recognized stage. |
+| Cross-system lifecycle policy and last workflow-observed projection | Sales and Marketing business owners approve policy; PBC owns execution/projection; Marketing owns source lifecycle/manual overrides | Provisional exercise policy allows eligible won deal to promote an approved linked company, no downgrade; preserve advocate. If an observation regresses below confirmed stage, block for review. Not a continuously maintained customer/advocacy record. |
 | Signed contract / completed purchase | Contract owner / billing or commerce | Not available in this slice; do not infer from won deal. |
-| Identity cross-references, processing state, audit and outgoing events | PBC | Durable operational metadata; not the authoritative CRM profile or full history. |
+| Approved identity cross-references, processing state, frozen intent, audit and outgoing events | PBC | Stewards approve/revoke links; durable operational metadata, not authoritative CRM profile or full history. |
 
-Field-scoped conflict: if an independently resolved organization has different Industry in both systems, record divergence, retain Salesforce authority, and continue the lifecycle update if otherwise valid. Identity ambiguity, stale or invalid deal evidence, or unsupported lifecycle stage blocks the relevant write. No last-write-wins and no write-back of non-owner edits. The slice patches only the destination lifecycle property, not unrelated profile fields or contacts. Broader profile reconciliation is explicitly cut.
+Field-scoped conflict: if an independently resolved organization has different Industry in both systems, record divergence, retain Salesforce authority, and continue the lifecycle update if otherwise valid. Identity ambiguity, stale or invalid deal evidence, or unsupported lifecycle stage blocks the relevant write. No last-write-wins and no write-back of non-owner edits. The slice directly patches only the destination Company lifecycle property, not unrelated profile fields or contacts; actual portal automation may propagate effects. Industry divergence handling and broader profile reconciliation are design-only; the runnable blocking conflict is identity/mapping.
 
 ## Identity policy
 
-Look up an existing scoped cross-reference first. A mapped but missing/contradictory record is an exception, not permission to rebind. Otherwise, compare the exact normalized primary DNS host from the source website and candidate company domain: lowercase, trim trailing dot, remove a single leading www. by exercise policy, parse URL host, reject invalid/missing values. Do not collapse arbitrary subdomains or use fuzzy names. Search all matching candidates within the relevant account; only one unclaimed eligible candidate can establish the link. Zero matches = unresolved, two or more = ambiguous; do not create or merge. Domain is matching evidence, not a universal unique identifier; shared domains, subsidiaries, additional domains, individual accounts and multi-account organizations are risks outside the slice.
+An active approved cross-reference in the configured CRM pair is the only authority to mutate. Seed one approved link with revision/approver in synthetic fixtures; a mapped but missing, inactive or contradictory record blocks, never automatically rebind. Otherwise compare exact normalized primary DNS host: lowercase, strip trailing dot, remove a single leading www. by fixture policy, parse URL host, reject invalid/missing values; no arbitrary subdomain or fuzzy names. Candidate search is scoped to that pair. Zero matches = unresolved, two or more = ambiguous, one = approval_required. No result count authorizes a mutation: shared/vanity domains, subsidiaries, delayed search indexing and incomplete data can mislead. No auto creation/merge. Production business data stewards approve/revoke links against independent evidence, preserve immutable link revisions referenced by any possible external write. Domain is evidence, not identity. A changed/revoked link cannot redirect an outstanding write intent; unresolved intent blocks fresh mutations for the affected organization until reconciled. Single-pair/demo B2B assumptions deliberately exclude person accounts and multiple managed accounts.
 
 ## Salesforce mapping (vendor → canonical and canonical → vendor)
 
@@ -69,7 +69,7 @@ Look up an existing scoped cross-reference first. A mapped but missing/contradic
 | false | true | Invalid mapping |
 | missing/unknown | any | Read current record or reject; never assume an outcome |
 
-Read configured stage metadata/current record if event fields are incomplete or inconsistent. A renamed/custom stage with valid authoritative outcome indicators may still map correctly. Unknown stage indicators, missing flags, and inconsistent flags must not cause writes. The reverse mapping for open is non-unique; Salesforce remains the authority for outcome and PBC does not mutate stages. In the slice, the Salesforce adapter translates canonical query IDs into vendor-side lookup requests and maps the response back, so outbound translation does not imply an unauthorized Salesforce write.
+Read configured stage metadata/current record if event fields are incomplete or inconsistent; preserve flag presence before Boolean conversion. Outcome alone is not eligibility: exercise supports one known B2B new-business deal type, not renewal/test/person-account deals. Production Sales approves allowed types and exclusions. A renamed/custom stage with valid authoritative outcome indicators may still map correctly. Unknown stage indicators, missing flags, and inconsistent flags must not cause writes. The reverse mapping for open is non-unique; Salesforce remains the authority for outcome and PBC does not mutate stages. In the slice, the Salesforce adapter translates canonical query IDs into vendor-side lookup requests and maps the response back, so outbound translation does not imply an unauthorized Salesforce write.
 
 ## HubSpot mapping (vendor → canonical and canonical → vendor)
 
@@ -78,7 +78,7 @@ Read configured stage metadata/current record if event fields are incomplete or 
 | Company.id / hs_object_id | Private identity link to Organization.id | Resolve linked record; never overwrite ID | Raw ID confined to adapter/storage. |
 | Company.name, domain, industry | Observed Organization candidate fields | Map equivalent profile fields only under future owner-approved reconciliation; no write in slice | Domain not guaranteed unique; additional domains excluded; industry uses configured taxonomy. |
 | Company.lifecyclestage | Organization LifecycleAssessment | customer → customer, only for eligible forward promotion | See enum table; only this outbound property is implemented. |
-| Contact.id, firstname, lastname, email | Private link; Person fields | Resolve linked record and map equivalent properties; no write in slice | Person lifecycle and company lifecycle are separate; no automatic contact updates. |
+| Contact.id, firstname, lastname, email | Private link; Person fields | Resolve linked record and map equivalent properties; no write in slice | Person lifecycle and company lifecycle are separate; no direct PBC contact writes (portal automation may propagate). |
 | Contact/company associations | Affiliation references | Map explicitly configured association roles if future authorized | Multiple associations and labels require preservation; do not infer from free-text company name. |
 | Contact.lifecyclestage | Person lifecycle assessment and positive qualification hints where applicable | No write in slice | Same stage enum mapping; a contact classified as lead is not necessarily a Lead entity. |
 | Deal.id, dealname, company association(s) | Private Deal link, title, organization reference | Resolve; map title/association only if uniquely defined, no write | Multiple possible companies or unlinked deal are ambiguous. |
@@ -97,10 +97,12 @@ Read configured stage metadata/current record if event fields are incomplete or 
 | opportunity | evaluating | No independent proof of deal outcome | Not implemented outbound |
 | customer | customer | Observed lifecycle classification, not contract or payment proof | Supported: customer on company only |
 | evangelist | advocate | Observed advocacy, no independent payment proof | Preserve; no outbound downgrade |
-| other / unconfigured custom value | Unmapped | None | Block write and record mapping exception |
-| explicitly unset (empty/null) | No assigned stage | None | Initial promotion to customer permitted by exercise policy if identity and won evidence are valid |
+| other (recognized default) | Outside approved stage progression | None | Block with known-outside-policy reason |
+| unconfigured custom value | Unmapped | None | Block with configuration/mapping exception |
+| omitted / unreadable property | Unknown (not unset) | None | Block; never default to empty |
+| verified explicitly unset (empty/null) | No assigned stage | None | Promotion permitted only with approved identity and eligible won evidence |
 
-Default lifecycle stage values/order are documented by HubSpot; actual custom stage IDs and ordering must be obtained and explicitly mapped per account in production. For the slice, use known default ordering and refuse unconfigured stages. Mapping subscriber/lead and MQL/SQL to broader stages is intentionally lossy. Qualification observations do not assert historical qualification absent other evidence. The HubSpot adapter serializes only a targeted lifecycle patch and does not clear values to infer or force a backward transition.
+Default lifecycle stage values/order are documented by HubSpot; actual custom stage IDs and ordering must be obtained and explicitly mapped per account in production. For the slice, use explicit fixture configuration only; refuse unconfigured stages. Production must load and validate account-specific internal values, metadata and order; fail closed on unsupported or changed configuration. Mapping subscriber/lead and MQL/SQL to broader stages is intentionally lossy. Qualification observations do not assert historical qualification absent other evidence. The HubSpot adapter serializes only a targeted Company lifecycle patch and does not clear values or force a backward transition. HubSpot automation can propagate Company stage to associated contacts or invoke workflows; audit existing writers/settings and obtain Marketing sandbox approval before real writes.
 
 ## Fixture-only industry mapping example
 
@@ -113,7 +115,7 @@ The table is declared fixture configuration, not a claim about all real vendor t
 
 ## Schema governance and extensions
 
-Version the canonical contract independently of vendor APIs. Add optional fields where backwards compatible; new enum values require consumer compatibility review (strict consumers should use a new major version or explicit capability negotiation). Breaking semantic or required-field changes require a versioned contract, migration/deprecation window and consumer contract tests. The PBC owner and Sales/Marketing data stewards approve business semantics; affected consumers review compatibility. Keep vendor-only information private and namespaced with retention/access limits, not a public extension bag. Promote an extension only when it has stable, vendor-neutral business semantics and a real cross-consumer use case with approved mappings.
+Version the canonical contract independently of vendor APIs. Add optional fields where backwards compatible; new enum values require consumer compatibility review (strict consumers should use a new major version or explicit capability negotiation). Breaking semantic or required-field changes require a versioned contract, migration/deprecation window and consumer contract tests. The PBC owner and Sales/Marketing business/data stewards approve business semantics and policy eligibility before production; affected consumers review compatibility. Keep vendor-only information private and namespaced with retention/access limits, not a public extension bag. Promote an extension only when it has stable, vendor-neutral business semantics and a real cross-consumer use case with approved mappings.
 
 ## Verification targets
 
@@ -121,10 +123,10 @@ Version the canonical contract independently of vendor APIs. Add optional fields
 - Demonstrate a lossy HubSpot mapping (subscriber and lead both map to prospect; no blind reverse).
 - Unknown custom lifecycle fails closed; no vendor mutation or invented canonical stage.
 - Known Customer is a no-op; Advocate preserved; lower recognized stage promoted.
-- Conflicting Industry recorded without overwriting either profile; independent lifecycle transition proceeds.
-- Multiple exact domain matches and conflicting existing links are explicit exceptions.
+- Design-only: conflicting Industry recorded without overwriting either profile; independent lifecycle may proceed.
+- Multiple exact domain matches, single unapproved candidate and conflicting existing links are explicit exceptions, with zero mutation.
 
 ## Official references
 
 - Salesforce: [Account](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-account.html), [Contact](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-contact.html), [Opportunity](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-opportunity.html), [OpportunityStage](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-opportunitystage.html), [Lead](https://developer.salesforce.com/docs/platform/object-reference/references/standard-objects/object-lead.html).
-- HubSpot: [Companies](https://developers.hubspot.com/docs/api-reference/legacy/crm/objects/companies/guide), [Contacts](https://developers.hubspot.com/docs/api-reference/legacy/crm/objects/contacts/guide), [Deals](https://developers.hubspot.com/docs/api-reference/legacy/crm/objects/deals/guide), [Associations](https://developers.hubspot.com/docs/api-reference/legacy/crm/associations/associate-records/guide), [Pipelines](https://developers.hubspot.com/docs/api-reference/legacy/crm/pipelines/guide), [Lifecycle stages](https://knowledge.hubspot.com/records/use-lifecycle-stages).
+- HubSpot: [Companies](https://developers.hubspot.com/docs/api-reference/legacy/crm/objects/companies/guide), [Contacts](https://developers.hubspot.com/docs/api-reference/legacy/crm/objects/contacts/guide), [Deals](https://developers.hubspot.com/docs/api-reference/legacy/crm/objects/deals/guide), [Associations](https://developers.hubspot.com/docs/api-reference/legacy/crm/associations/associate-records/guide), [Pipelines](https://developers.hubspot.com/docs/api-reference/legacy/crm/pipelines/guide), [Lifecycle stages](https://knowledge.hubspot.com/records/use-lifecycle-stages), [Lifecycle automation and associated objects](https://knowledge.hubspot.com/object-settings/manage-how-lifecycle-stages-sync-between-objects), [CRM search limits](https://developers.hubspot.com/docs/api-reference/legacy/crm/search-the-crm#limits).
