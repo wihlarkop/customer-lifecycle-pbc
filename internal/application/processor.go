@@ -32,7 +32,7 @@ func New(store ports.Mutations, scope ports.Scope, source ports.Source, target p
 }
 
 func (p *Processor) Accept(ctx context.Context, ingress ports.Ingress) (ports.Work, error) {
-	if !p.scope.Valid() || ingress.Scope != p.scope {
+	if !p.scope.Valid() || p.scope != p.store.Scope() || ingress.Scope != p.scope {
 		return ports.Work{}, ports.ErrScope
 	}
 	if strings.TrimSpace(ingress.Key) == "" {
@@ -47,7 +47,7 @@ func (p *Processor) Accept(ctx context.Context, ingress ports.Ingress) (ports.Wo
 // Process handles one inbox entry. Calling it again after the due time or
 // interruption resumes that entry using the state already committed locally.
 func (p *Processor) Process(ctx context.Context, eventID uuid.UUID) (ports.Work, error) {
-	if !p.scope.Valid() {
+	if !p.scope.Valid() || p.scope != p.store.Scope() {
 		return ports.Work{}, ports.ErrScope
 	}
 	if eventID == uuid.Nil {

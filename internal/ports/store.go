@@ -81,6 +81,7 @@ var (
 
 // Mutations are scoped to the exclusively held, pinned session.
 type Mutations interface {
+	Scope() Scope
 	Accept(context.Context, Ingress, time.Time) (Work, error)
 	Work(context.Context, uuid.UUID) (Work, error)
 	BeginAttempt(context.Context, uuid.UUID, time.Time) (Work, error)

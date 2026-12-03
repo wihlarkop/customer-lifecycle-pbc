@@ -58,6 +58,8 @@ type Session struct {
 
 var _ ports.Mutations = (*Session)(nil)
 
+func (s *Session) Scope() ports.Scope { return s.scope }
+
 // Acquire holds the mutator lock until Close or connection loss.
 func Acquire(ctx context.Context, dsn string, scope ports.Scope) (*Session, error) {
 	conn, err := openConnection(ctx, dsn, scope)
