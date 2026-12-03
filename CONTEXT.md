@@ -47,7 +47,7 @@ A classification of progression through an agreed relationship lifecycle, under 
 _Avoid_: Treating a vendor's configured stage labels as the universal vocabulary.
 
 **Lifecycle assessment**:
-A relationship stage observed or assessed under a named classification policy; the runnable projection represents only the last successful workflow observation, not live CRM freshness.
+A relationship stage observed or assessed under a named classification policy; the runnable projection represents only the observation that established the latest recorded stage revision, not live CRM freshness. Later same-stage observations belong in audit, not a changed snapshot.
 
 **Affiliation**:
 A person's relationship with an organization, independent of the person's identity.
