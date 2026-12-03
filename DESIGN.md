@@ -1,84 +1,90 @@
 # Customer Identity & Lifecycle — PBC design
 
-## 1. Capability and boundaries
-Give Sales, Marketing and downstream consumers a consistent identity and relationship lifecycle without forcing them to understand either CRM. This Packaged Business Capability (PBC) owns cross-system identity links, the approved lifecycle policy, its confirmed projection and the operational decisions needed to reconcile them. It is not the CRM system of record, a generic synchronization engine, a customer master-data platform or an orchestration platform.
+## 1. Capability and ownership
+Give Sales, Marketing and other teams a consistent way to identify organizations and use their last confirmed relationship stage without knowing either CRM. The PBC owns approved identity links, execution of lifecycle policy, the last workflow-observed marketing projection and operational decisions. It is not a CRM, customer master, generic sync or orchestration platform.
 
-**Architecture:** Go modular monolith; typed canonical domain, application workflow, ports/adapters, PostgreSQL, durable inbox/outbox and a read API. Salesforce and HubSpot are fake adapters for the runnable exercise. Consume relevant canonical events; perform only an authorized, targeted downstream mutation; publish a canonical state change. In production plug into Fusion's shared orchestration, registry and event backbone rather than duplicating them.
+**Architecture:** Go modular monolith, typed canonical domain, two fake adapters behind a common port, PostgreSQL inbox/intent/audit/outbox, one explicit processor. Single configured Salesforce organization–HubSpot portal pair. In production reuse Fusion's shared orchestration, registry and event backbone.
 
-## 2. Authority and business vocabulary
-| Fact | Authority |
+| Fact | Authority and rationale |
 |---|---|
-| Managed organization name/domain/industry; person profile and sales affiliation | Sales / Salesforce |
-| Sales qualification, deal identity/association/outcome | Sales / Salesforce |
-| Marketing qualification, lead capture, engagement, pre-customer stages and advocacy | Marketing / HubSpot |
-| Signed contract / completed purchase | Responsible contract / billing or commerce owner (future) |
-| Identity links and lifecycle projection | PBC; Sales and Marketing approve business policy |
+| Organization name/domain/industry; managed person profile and sales affiliation | Salesforce / Sales owns managed commercial records. |
+| Deal identity, association/outcome; sales qualification | Salesforce / Sales records transactions and qualification. |
+| Lead capture, marketing qualification/engagement, pre-customer and advocacy observations | HubSpot / Marketing manages campaigns and manual lifecycle overrides. |
+| Signed contract / completed purchase | Responsible contract owner / billing (future). |
+| Approved links and last confirmed projection | PBC executes policy; Sales/Marketing business and data stewards approve semantics and links. |
 
-Sales owns the managed commercial records and transaction outcome; Marketing owns engagement and campaign progression. No last-write-wins. Record discrepancies per field; Salesforce owns Industry, so a conflicting HubSpot Industry is not copied over or automatically corrected. If identity and lifecycle evidence are valid, that unrelated conflict does not block promotion. Identity ambiguity, invalid deal evidence and unknown lifecycle stages do block the relevant write.
+No last-write-wins: record unrelated Industry divergence without overwriting either profile; identity or relevant mapping conflict blocks. Provisional exercise policy: current eligible won deal permits marketing-stage promotion of an approved linked company. Production requires Sales and Marketing owner approval of eligibility, stage semantics and automation. A won deal is not signature or payment evidence.
 
-An **organization** is a business or institution; an **account** is a managed commercial relationship, not a universal synonym (assume one managed B2B account per organization here). A **prospect** is a person or organization being considered for a commercial relationship. A **person** is an individual; an **affiliation** relates a person to an organization. A **lead** expresses commercial interest, not necessarily a CRM record. **Qualified** always specifies marketing or sales criteria. A **deal** is a prospective or completed transaction; a **won deal**, **signed contract** and **completed purchase** are separate facts. A **customer** is a classification under a named policy, not a universal boolean. A **lifecycle stage** describes relationship progression under that policy; an **advocate** actively recommends or supports the business. For this exercise, an eligible won deal authorizes a marketing lifecycle promotion to customer; it does not establish contract signature or payment. See [glossary](CONTEXT.md).
+## 2. Business language and canonical schema
+| Term | Meaning |
+|---|---|
+| Organization / Account | Business entity / managed commercial relationship (not synonyms). Assume one B2B account per organization. |
+| Person / Affiliation | Individual / relationship with an organization. |
+| Prospect / Lead | Potential relationship / expression of interest requiring qualification, not necessarily a CRM record. |
+| Qualified | Meets explicit marketing or sales criteria; preserve the context. |
+| Deal / won deal | Potential or completed transaction / Sales-recorded success. |
+| Signed contract / completed purchase | Signed agreement / transaction completed under responsible function's rules. |
+| Customer / lifecycle stage / advocate | Classification under named policy / relationship progression / customer who recommends or supports the business. Sales may require signature, Marketing may count a paid trial; neither is universal. |
 
-## 3. Canonical schema v1
-| Entity | Attributes (UUID references; ? = optional) |
+See [glossary](CONTEXT.md). Canonical model v1 (IDs/references are PBC-owned UUIDs; ? = optional; UTC instants RFC 3339):
+
+| Entity | Attributes |
 |---|---|
 | Organization | id, name:string, primaryDomain:Domain?, industry:IndustryCode? |
-| Person | id, givenName:string?, familyName:string?, email:string? |
-| Affiliation | personId, organizationId, primary:bool? (many affiliations per person) |
-| Lead | id, personId?, organizationId?, capturedAt:Instant?, status: captured / under_review / converted / closed |
+| Person; Affiliation | id, givenName:string?, familyName:string?, email:string?; personId, organizationId, primary:bool? (many affiliations) |
+| Lead | id, personId?, organizationId?, capturedAt:Instant?, status: captured / under_review / converted / closed (nullable) |
 | Deal | id, organizationId, title:string?, outcome: open / won / lost |
 | QualificationAssessment | subject reference, context: marketing / sales, result: qualified / not_qualified, assessedAt:Instant? |
-| CommercialEvidence | organizationId, kind: deal_won / contract_signed / purchase_completed, related canonical reference?, occurredAt:Instant? |
-| LifecycleAssessment | subject reference, stage: prospect / qualified / evaluating / customer / advocate (nullable if explicitly unset), policyId:string, policyVersion:int, assessedAt:Instant |
+| CommercialEvidence | organizationId, kind: deal_won / contract_signed / purchase_completed, related UUID?, occurredAt:Instant? |
+| LifecycleAssessment | subject reference, stage: prospect / qualified / evaluating / customer / advocate (nullable for verified input), policyId:string, policyVersion:int, assessedAt:Instant |
 
-IDs are PBC-owned UUIDs, not vendor IDs. UTC instants use RFC 3339. Unknown enum values are errors, distinct from unset values. Industry uses approved neutral codes. The slice handles Organization, Deal, organization lifecycle and won evidence only; Person/Lead/Affiliation and qualification are design-only.
+Industry is an approved neutral taxonomy. Missing/unmapped values are not valid enum defaults. Confirmed slice projection only contains customer/advocate; absent row is no confirmed assessment, not unset. Only Organization, Deal, won evidence and organization projection run; other entities design-only.
 
-### Vendor mapping (both directions)
+### Vendor mappings (both directions)
 | Salesforce → canonical | Reverse / loss |
 |---|---|
-| Account.Id, Name, Website, Industry → private link, name, DNS domain, industry code | Resolve link for lookup; no writes. Website loses protocol/path; inverse industry only if uniquely configured. |
-| Contact.Id, FirstName, LastName, Email, AccountId → Person + primary Affiliation | Resolve link and fields; no writes. Multiple affiliations cannot fit one AccountId; email is not identity. |
-| Opportunity.Id, AccountId, Name, IsClosed/IsWon → Deal | Resolve IDs/title. false/false=open; true/true=won; true/false=lost; false/true or unknown=error. Reverse stage requires approved metadata; no stage writes. |
-| Lead fields, Status and conversion references → Lead, provisional person/organization and conversion links | Configured status/conversion only; free-text Company is ambiguous. No writes. |
+| Account.Id, Name, Website, Industry → private link, name, domain, industry | Resolve link for read, no writes; website loses scheme/path, inverse industry if unique. |
+| Contact.Id, FirstName, LastName, Email, AccountId → Person + Affiliation | Resolve IDs/fields; no writes; one AccountId cannot represent multiple affiliations. |
+| Opportunity.Id, AccountId, Name, IsClosed/IsWon → Deal | Resolve IDs/title; false/false=open, true/true=won, true/false=lost, inconsistent/missing=error. Reverse stage depends on approved metadata; no stage writes. |
+| Lead fields/status/conversion refs → future Lead | Configured status and conversion; free-text company ambiguous; no writes. |
 
 | HubSpot → canonical | Reverse / loss |
 |---|---|
-| Company.id, name, domain, industry → private link and observed profile | Resolve link; no profile writes; shared domains and configured industry options may be ambiguous. |
-| Contact fields and associations → Person + Affiliation | Resolve linked references; roles must be explicitly mapped; no writes. |
-| Deal fields, company associations, pipeline/dealstage → observed Deal | Requires configured pipeline/stage mapping and unambiguous association; no writes. |
-| Company/Contact lifecyclestage: subscriber/lead→prospect; marketingqualifiedlead/salesqualifiedlead→qualified; opportunity→evaluating; customer→customer; evangelist→advocate | First two mappings are lossy; preserve qualification context as observations, not sales authority. Only Company customer→customer is written. Never clear/downgrade. Empty is unset; unknown/custom/unconfigured values block. |
-| Form submission → future Lead interest | Not losslessly reversible; no lead creation in slice. |
+| Company.id, name, domain, industry → private link and observed profile | Resolve for read; no profile writes; shared domains and industry metadata ambiguous. |
+| Contact fields/associations → Person + Affiliation | Resolve links/approved roles; no writes. |
+| Deal fields/associations/pipeline/dealstage → observed Deal | Configured pipeline and unique association; no writes. |
+| Company/Contact lifecycle: subscriber/lead→prospect; marketingqualifiedlead/salesqualifiedlead→qualified; opportunity→evaluating; customer→customer; evangelist→advocate | First two lossy, qualification claims distinct. Only Company customer→customer writes; never clear/downgrade. Verified empty=unset; Other outside policy, unknown/omitted blocks. |
+| Form submission / custom property → Lead interest / private extension | No lossless reverse; unrelated extension stays private. |
 
-Detailed field/enum maps and source references: [mapping appendix](docs/design/PHASE-2-MAPPING.md). The outbound mapping of canonical reads and the allowed lifecycle patch is exercised; unsupported reverse mappings explicitly fail or are documented, not invented.
+Full mappings incl. exact fields, enum and evidence caveats: [mapping appendix](docs/design/PHASE-2-MAPPING.md). Fixture-only values; validate tenant metadata and ordering before enabling production. Both adapters translate canonical read queries to native lookups and results back; target serializes canonical promotion. No native payload in core. PBC owner/business stewards approve new semantics; consumers review compatibility. Add optional fields compatibly; breaking types/enums/meaning require version, migration/deprecation and contract tests. Policy version separate from schema. Keep extensions private, namespaced, minimal; promote only on agreed neutral meaning and shared need.
 
-Schema governance: the capability owner and business stewards approve semantics, consumers review compatibility. Optional additive fields are normally compatible; breaking types, required fields, enum or semantic changes need compatibility review, a version/migration window and contract tests. Policy versions are independent of schema versions. Vendor extensions stay private, namespaced, access-controlled and minimal; promote only when stable vendor-neutral meaning and a shared business need are agreed.
+## 3. Contracts and owned data
+Consumer (e.g. Customer Success) GET /v1/organizations/{organizationId}/lifecycle returns stage, revision, policy {id,version}, basis {type:deal_won, dealId}, lastConfirmedAt; invalid UUID=400, absent assessment=404. Last successful observation, not fresh CRM or financial truth. CLI demonstrates same canonical contract if HTTP is cut. No public CRUD.
 
-## 4. Consumer contracts and owned state
-Consumers (e.g. Customer Success, analytics, billing) use canonical UUIDs only. GET /v1/organizations/{organizationId}/lifecycle returns the last confirmed stage, revision, policy ID/version, evidence reference and confirmation timestamp; invalid ID=400, absent confirmed state=404. This is not a real-time CRM query. No public CRUD. Ingest synthetic vendor changes through the adapter/CLI, not direct writes to PBC projections.
+- Consume **DealOutcomeChanged v1**: eventId, schemaVersion, occurredAt, dealId, organizationId, previousOutcome?, outcome. Explicit fixture open→won initiates current-state reconciliation, not proof of historical ordering.
+- Publish **OrganizationLifecycleChanged v1**: eventId, schemaVersion, occurredAt, causationId, organizationId, previousStage (null on first observation), currentStage, revision, policy {id,version}, basis {type:deal_won, dealId}, reason:policy_reconciliation, observedAt. First confirmed stage or change only. Evidence is eligibility, not proof of advocacy or vendor-write causation. Committed outbox inspected in demo; production delivery at least once after broker ack, stable event ID and stage revision allow snapshot consumer dedup/gap recovery.
+- PostgreSQL stores scoped approved links, immutable canonical inbox/retries/dispositions, frozen intent, observed projection, append-only-by-app audit and outbox. No full CRM/raw payload replication, credentials or unneeded PII; vendor identifiers/checkpoints private.
 
-- Consume **DealOutcomeChanged v1**: eventId, occurredAt, dealId, organizationId, previousOutcome, outcome. Adapter preserves a stable ingress event identity; processor verifies current authoritative state.
-- Publish **OrganizationLifecycleChanged v1**: eventId, occurredAt, causationId, organizationId, previousStage (null for first assessment), currentStage, revision, policyVersion, reason. Publish only on first confirmed projection or stage change, even if the external target was already at that stage. No event for a previously confirmed unchanged stage. At-least-once production delivery; consumer deduplicates eventId and uses per-org revision.
-- PostgreSQL owns identity cross-references (system/tenant/type/external ID ↔ canonical ID), inbox deduplication/attempt state, confirmed assessment, audit, outbox and blocked/dead-letter status. Do not replicate CRM records, raw payloads, PII, credentials or full vendor history. Private adapter metadata contains only necessary identifiers/checkpoints.
-- A local PostgreSQL instance is the reproducible default; Neon is an optional PostgreSQL host supplied by the candidate. Same schema, one database implementation. No reviewer credentials or hosted dependency.
+## 4. Workflow and failure handling
+1. Accept stable source key/event in one transaction; same content dedups, differing content conflicts. Explicit synthetic B2B new-business open→won; other triggers out of scope. Reread current eligible Sales deal/organization, not exact historical transition; non-won before dispatch skips.
+2. Approved scoped link authorizes mutation (seed one approved fixture). Missing/stale/conflicting link blocks. Exact normalized DNS host (lowercase, remove trailing dot/one www., parse host) finds candidates only: zero unresolved, multiple ambiguous, even one approval_required. No auto-link/create/merge/rebind; steward approval and revision history needed.
+3. Read target: lower/verified unset→customer; preserve customer/advocate; unknown/Other/omitted or regression from prior confirmed projection blocks. One direct Company property patch only; portal automation may propagate to Contacts, so real enablement requires sandbox/writer review.
+4. Before possible dispatch, persist exact approved target/link revision, policy, desired stage and attempt. After timeout/crash, read ORIGINAL target first, then recheck Sales eligibility and active link. Observed customer/advocate + still eligible/valid -> confirm once without new patch. Otherwise reconciliation_required, preserve intent/audit; no skip, success, downgrade, redirect or blind repeat. Block fresh mutations for that organization until reconciled. Reread cannot prove causation or exclude in-flight effects.
+5. PostgreSQL session advisory lock on pinned direct connection enforces one mutator/recovery; reject concurrent process, abort on loss. Vendor call outside DB transaction. Commit assessment, inbox completion, audit and outbox atomically. No remote atomicity, exactly-once calls, historical order, live freshness or external fencing guarantee.
+6. Bounded retry (3 attempts, backoff/jitter/hints) for definite transient failure; uncertain write requires verification, not retry of mutation. Permanent/exhausted ordinary failures dead-letter; unresolved effects remain actionable. Completed delivery dedups. Production replay requires remediation; once dispatched reconcile original effect before any changed target/operation.
 
-## 5. Processing and failure semantics
-1. Persist the canonical event once in inbox (unique event ID; differing payload under same ID is an error). Re-read Sales' current deal; stale non-won is skipped. Validate the deal's organization.
-2. Cross-reference first. Existing missing/contradictory linked target blocks; never silently rebind. Otherwise exact normalized primary domain: lowercase, strip trailing dot and one leading www., extract DNS host. A unique eligible, unclaimed candidate is required; zero/multiple matches block. No create/merge; domains are not globally unique.
-3. Read target lifecycle and record field divergences. Promote known lower/unset to customer; customer no-op; advocate preserved; unknown blocked. Only change lifecycle. Read actual target before retrying any uncertain mutation.
-4. Commit confirmed projection, outcome/audit, inbox completion and any outbox event atomically in PostgreSQL; local revision is monotonic per organization. Publish outside transaction. Crash after remote write but before DB commit recovers by rereading target and avoiding another unnecessary mutation. No cross-system atomicity or exactly-once guarantee; concurrent external edits can race absent conditional vendor writes.
-5. Persistent statuses: pending, processing, retry_wait, succeeded (including no-op), skipped, blocked, dead_letter. Up to three attempts incl. initial; exponential backoff/jitter, honor Retry-After; retry timeouts/5xx/429, distinguish Salesforce REQUEST_LIMIT_EXCEEDED 403 from auth failures (daily quota defer, no tight loop). Permanent failures dead-letter; conflicts require correction. One explicitly invoked processor; restart recovers interrupted processing. Manual replay only blocked/dead-letter after remediation, same ID and retained history. Completed IDs never rerun.
+Production: manage Salesforce daily entitlement (quota-specific 403 vs auth), HubSpot 429/search limits/indexing delays; defer account budgets, not retry storms. Stable scoped ingress identity independent of opaque CDC cursor; quarantine durably and advance contiguous checkpoint, reconcile retention gaps. Audit/status by event or org, redacted logs. App append-only audit is not tamper-proof; production adds owners, alerts on unresolved/oldest pending/outbox lag, write pause, IAM, tracing and protected audit. Full [contracts and operations](docs/design/CONTRACTS-OPERATIONS.md).
 
-Production: per-tenant/vendor rate budgets, HubSpot 429/search-specific throttling and indexing delay, Salesforce daily entitlement exhaustion and CDC retention gaps; use opaque replay checkpoints, reconcile current state on gaps (not numerical replay-ID ordering). No automatic downgrade on reopen; review needed. Audit each decision and attempt with canonical correlation ID and reason, structured redacted logs, counters, backlog age, latency and rate-limit signals. Audit is append-only by application, not tamper-proof; production adds restricted append-only storage, IAM, tracing, alerts and runbooks. [Contracts and operations](docs/design/CONTRACTS-OPERATIONS.md).
-
-## 6. Alternatives and evolution
-| Alternative | Trade-off / when to choose |
+## 5. Alternatives and evolution
+| Option | Gain / loss / when preferable |
 |---|---|
-| Improve point-to-point scripts | Smallest for stable single integration; vendor-coupled rules and duplicated mappings proliferate. Choose if scope truly stays simple and no shared capability is needed. |
-| iPaaS (e.g. MuleSoft, Workato) | Faster standard connector/orchestration delivery; avoid embedding shared semantics in vendor workflows. Choose as execution layer if most transformations are standard and platform governance is available. |
-| Fine-grained microservices | Independent scale/deploy/team ownership; distributed transactions, coordination and operations burden. Split only when measured needs warrant. |
-| PBC / modular monolith (chosen) | Business boundary, reusable neutral contracts, isolated mapping, testable policy; costs schema governance and ownership negotiation. Use existing shared platform primitives in production. |
+| Point-to-point improvement | Fast for stable isolated flow; vendor coupling and duplicated policy. Choose if no reusable capability needed. |
+| iPaaS (MuleSoft, Workato) | Standard connectors/workflow speed; risk scattered semantics. Use as governed execution layer when standard transformations dominate. |
+| Fine-grained microservices | Independent scale/deploy/ownership; distributed complexity. Split only for measured constraints. |
+| PBC modular monolith (chosen) | Business boundary, neutral contracts, isolated mapping and policy; costs governance/owner agreement. |
 
-Billing can consume the same lifecycle event without learning CRM APIs. As a source, add a billing adapter and canonical ContractSigned/PurchaseCompleted evidence under its true authority; reuse identity and orchestration ports. A new business definition requires approved versioned policy, not silent reinterpretation. No existing CRM adapter rewrite or vendor-specific public contract.
+Billing can consume canonical snapshots; as source add adapter and separate ContractSigned/PurchaseCompleted evidence with approved links. New customer definitions need versioned approved policy and stream, not vendor-specific fields or rewrite. Lifecycle event is not payment evidence or billing command.
 
-At 100× traffic vendor quotas and search latency are likely first constraints; measure backlog age, DB contention, API quota and latency before choosing capacity changes. Batch where safe, backpressure per tenant/vendor, then move local dispatch to shared event backbone, horizontally scale workers and serialize per organization/key; preserve inbox/outbox, stable IDs, order checks and reconciliation. PostgreSQL is already the persistence engine; tune indexes, pooling, retention/partition and locking as measured. Keep the PBC boundary and contracts stable. Scaling and full platform deployment are design-only.
+At 100× vendor quotas/search likely constrain first. Measure peak rate, linked/unlinked mix, calls/item, account budget/headroom, hot orgs, oldest pending/drain time. More workers cannot raise vendor limits. Apply dedup, backpressure, tune PostgreSQL/indexes/retention; scale shared workers by org when justified, assign checkpoint/retry/sequence ownership. No throughput promise without workload data.
 
-**Scope:** runnable closed-won promotion with two fake adapters, typed mappings, deterministic identity, durable dedup/retry/replay, local outbox, read endpoint and tests. No live CRM, credentials, contact/lead sync, full platform, UI, production auth or deployment. See [implementation plan](docs/design/IMPLEMENTATION-PLAN.md); README will state actual built/stubbed/cut items and AI assistance.
+**Runnable scope:** one closed-won promotion with fake adapters, approved link and blocking candidates, typed mapping, PostgreSQL inbox/frozen intent/assessment/audit/outbox, bounded retry and uncertain-write recovery, canonical CLI read, decisive tests. HTTP GET optional after correctness; dispatcher, generic replay CLI, broad mappings/profile sync, CDC/telemetry, auth, UI and deployment are design-only/out of scope. See [minimum implementation plan](docs/design/IMPLEMENTATION-PLAN.md); README states actual built/stubbed/cut items and AI use.
