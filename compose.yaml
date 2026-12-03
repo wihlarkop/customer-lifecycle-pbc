@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lifecycle
+      POSTGRES_PASSWORD: lifecycle_local
+      POSTGRES_DB: lifecycle_demo
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - demo-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lifecycle", "-d", "lifecycle_demo"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  test-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: lifecycle
+      POSTGRES_PASSWORD: lifecycle_local
+      POSTGRES_DB: lifecycle_test
+    ports:
+      - "127.0.0.1:55434:5432"
+    volumes:
+      - test-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "lifecycle", "-d", "lifecycle_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  demo-data:
+  test-data:
