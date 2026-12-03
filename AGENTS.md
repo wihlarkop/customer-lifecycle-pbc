@@ -2,7 +2,7 @@
 
 ## Mission and start gate
 
-Implement only the agreed DoiT take-home minimum runnable slice in this existing repository. This repository is currently design-only. Do not start implementation until the candidate approves the dependency choices and explicitly requests implementation.
+Implement only the agreed DoiT take-home minimum runnable slice in this existing repository. This repository is currently design-only. The dependency stack is approved in the implementation plan. Do not start implementation until the candidate explicitly requests implementation.
 
 Read these documents before writing code:
 - [DESIGN.md](DESIGN.md)
@@ -18,7 +18,7 @@ The implementation plan defines the runnable scope; production-only designs are 
 - The primary Codex agent is the coordinator. Use parallel subagents where independent work is possible, each with its own git worktree/branch and disjoint file ownership. Follow the dependency waves in the implementation plan.
 - Wave 0: coordinator establishes approved dependencies, canonical types, ports, fixture contracts and constructor/package boundaries. Freeze the shared contracts before launching dependents.
 - Wave 1: concurrently delegate Salesforce adapter, HubSpot adapter, PostgreSQL persistence/migrations, and application workflow. Each worker implements only its assigned lane through the shared ports.
-- Wave 2: after integrating the core lanes, concurrently delegate CLI/demo wiring and automated acceptance tests. Keep test fixtures isolated from mutable demo state.
+- Wave 2: after integrating the core lanes, concurrently delegate CLI/demo wiring (sole root `main.go`) and automated acceptance tests. Keep test fixtures isolated from mutable demo state.
 - Wave 3: coordinator integrates and verifies the complete slice, handles blockers, updates documentation and reports actual evidence.
 - Coordinator alone owns shared interfaces and module/dependency files. No independent edits to another lane's files, split-brain APIs, mass rewrites, or new dependencies. Report interface blockers and synchronize approved shared changes before continuing. Do not parallelize dependent work prematurely.
 - Keep commits focused and reviewable on a single integration branch; do not merge implementation into main until independent review and candidate approval. Use the existing repository, never a new one. Report commit SHA, changed files, commands, observed results and any remaining gaps.
@@ -41,7 +41,11 @@ Use a disposable local test DB with TEST_DATABASE_URL, never fall back to demo/h
 
 ## Dependencies and security
 
-Dependency selection is pending candidate discussion. Do not install or silently select libraries before approval. Afterwards, pin agreed direct dependencies, commit module lock/checksum files, prefer the standard library where appropriate, and require coordinator approval for additions. Do not commit tokens, URLs containing credentials, or real customer data. Local reviewer setup must not depend on Neon or a hosted account.
+- Use the approved dependency table in the implementation plan: native pgx/v5 and parameterized raw SQL; Goose v3 for embedded SQL migrations; google/uuid; Viper for configuration; standard flag, log/slog, testing and manual constructor injection. Chi v5 + net/http only if the optional read-only REST transport is built. No sqlc, ORM, separate database driver, Cobra or unapproved libraries.
+- Root `main.go` is the **only executable entry point**. Dispatch the migration, demo, read/audit and optional serve commands from it, then delegate to internal packages. No business logic in main.go or alternate cmd/*/main.go binaries.
+- Explicit Goose migration command; use the pgx stdlib bridge for migration only, not for the pinned session mutator. No runtime auto-migrations, destructive reset or concurrent migration and processing. Local tests use the same migration files on a dedicated test DB.
+- Load configuration through a single Viper instance with explicit bound keys; optional local .env, environment overrides, typed validation. Keep real .env files out of git and never log DSNs.
+- Coordinator verifies supported, security-patched compatible versions and pins exact module versions in go.mod/go.sum in wave 0. Do not install packages or add new direct dependencies before the implementation start gate; subsequent dependency additions require candidate approval. Do not commit tokens, URLs containing credentials, or real customer data. Local reviewer setup must not depend on Neon or a hosted account.
 
 ## Final handoff
 
