@@ -1,46 +1,43 @@
-# Phase 2 — Architecture Decision Log (agreed)
+# Architecture decision log — revised after independent review
 
-Source of truth: DoiT Lead Integration Engineer take-home assignment, Task_.pdf (six pages). This is planning material, not the final submission. Deliver a small, runnable slice within 4–6 focused hours.
+Approved design, not an implementation. Source: DoiT Lead Integration Engineer take-home PDF (Part A design, Part B thin runnable closed-won slice, Part C short README; 4–6 focused hours). Original design commit 82677b9d8bc82cc81b164c4e1f8ae64beb9d32ac received independent Luna XHigh and Sol High document reviews. This revision addresses the agreed findings; it is not a claim that reviewers have re-approved or code has passed tests.
 
-## Agreed decisions
+## Agreed decisions (supersedes earlier working decisions)
 
-| Decision | Outcome | Rationale |
-|---|---|---|
-| Capability boundary | Customer Identity & Lifecycle | Business-recognizable capability; owns identity references and customer lifecycle policy, not a generic sync platform or the entire CRM. |
-| Working slice | Closed-won | Demonstrates identity, lifecycle, conflicts, mapping, retries, and idempotency without implementing record creation. |
-| Ownership | Field-level authority | Sales owns commercial facts and Industry; Marketing owns qualification and engagement; the PBC owns identity links, operational state, and the agreed lifecycle projection. |
-| Customer semantics | Contextual facts and classifications | Won deal, signed contract, and completed purchase are different facts. Sales and Marketing definitions are explicit and not collapsed into a universal boolean. Exercise policy promotes the marketing lifecycle after an eligible won deal. |
-| Organization matching | Existing cross-reference, then exact normalized domain | Only a unique eligible candidate may establish a link. No automatic creation or merge for zero/multiple matches; record conflicts for investigation. |
-| Lifecycle conflict policy | Forward-only | Promote earlier recognized stages, no-op on Customer, preserve later recognized stages, and quarantine unsupported/ambiguous stages or conflicting identity. Never silently overwrite unrelated fields. |
-| Persistence | PostgreSQL from day one | Single durable database implementation; local reproducible PostgreSQL for review, optional Neon supplied by candidate via DATABASE_URL. No hosted dependency or credentials committed. Supersedes earlier SQLite decision. |
-| Event-driven processing | Durable inbox, explicit single processor and transactional outbox | Commit confirmed projection, decision audit, inbox completion and any change event in one PostgreSQL transaction; local event drain, no external broker or scheduler. |
-| Organization vs Account | Organization only | Treat account as the commercial relationship in the glossary, and assume one managed sales account per organization for this B2B slice. Multiple-account relationships require explicit future modeling. |
-| Canonical lifecycle | Coarse business stages | Use prospect, qualified, evaluating, customer, and advocate. Distinguish sales/marketing qualification facts separately; unknown mappings must not become a valid stage. |
-| Canonical identity | PBC-owned opaque UUIDs (recommended) | Stable across vendor changes, with vendor IDs confined to adapter-private cross-references. |
-| Consumer contract | Read-only HTTP GET and canonical events | CLI synthetic fixtures/ingestion, no public CRUD. Independent consumer reads confirmed projection and canonical events without vendor knowledge. |
-| Conflict scope | Field-scoped | Record divergence in unrelated fields without overwriting; continue lifecycle when identity and lifecycle evidence are independently valid. Block relevant identity or lifecycle conflicts. |
-| Published event semantics | Canonical state change | Publish when a confirmed canonical lifecycle assessment is first established or its stage changes, not merely when an external vendor property is written. An already-confirmed unchanged stage and duplicate delivery do not publish again. |
+| Decision | Outcome |
+|---|---|
+| Capability | Customer Identity & Lifecycle, approved identity links + last workflow-observed marketing lifecycle projection; not universal CRM/customer truth or platform. |
+| Slice | One explicit synthetic B2B new-business open→won notification triggers **current-state reconciliation** of authoritative current eligible win; no historical ordering proof. Other transitions/snapshots design-only. |
+| Ownership | Sales owns managed profile/Industry, sales qualification and deal outcome. Marketing owns capture, qualification, engagement, lifecycle/advocacy/manual overrides. PBC executes approved policy/projection, not general profile sync. |
+| Policy | Provisional exercise policy customer-lifecycle v1; Sales and Marketing business owners must approve production eligibility/semantics/automation. Won deal, signed contract, completed purchase distinct. |
+| Identity | Approved active scoped cross-reference only authorizes mutation; deterministic exact normalized domain finds candidates, never auto-links even one. Seed approved link in happy fixture. No creation/merge/rebind. Business stewards approve/revoke revisions; unresolved intent pins original target. |
+| Tenant | One configured Salesforce organization and HubSpot portal pair; private scope key; no multi-tenant auth/routing in runnable slice. |
+| Organization/account | One managed B2B commercial account per org in slice, no person accounts, multi-account design future. Canonical UUIDs; external IDs private. |
+| Lifecycle | Coarse prospect, qualified, evaluating, customer, advocate; verified unset distinct from omitted/unknown; Other outside policy. Promote lower/unset to customer only; customer/advocate observed without mutation; regression blocks. Eligibility evidence separate from observed stage/causation. |
+| Conflicts | Field ownership; unrelated Industry divergence design-only. Identity/unknown mapping blocks; no overwrite or last-write-wins. |
+| Persistence | PostgreSQL from day one (supersedes SQLite); local reproducible DB, optional Neon. Direct non-pooled connection for session lock. |
+| Execution | One explicitly invoked mutator/recovery path enforced by session advisory lock on dedicated direct connection; no remote call in local DB transaction. Loss of lock not external fencing. |
+| Durable processing | Accept canonical inbox once; freeze exact approved link/revision, policy and desired change before any possible remote write. Recovery reads original target first. Ineligible or unresolved after dispatch => reconciliation_required, no skip, downgrade or redirected write; block new mutations for that org until reconciled. |
+| Transactions | Atomic local assessment, inbox completion, audit and any outbox event; no remote atomicity/exactly-once/attribution guarantees. |
+| Events | Canonical DealOutcomeChanged notification; OrganizationLifecycleChanged on first confirmed state or stage change with policy ID/version, deal_won basis, reason policy_reconciliation, observation time and revision. Same stage observation refresh, no event. |
+| Consumption | Canonical CLI read/outbox inspection mandatory; minimal HTTP GET designed, optional implementation. No CRUD or external broker/dispatcher; committed outbox not delivery proof. Production ack/consumer dedup/gap semantics documented. |
+| Operations | Bounded retry definite transient failure, immutable-by-app audit/log/status, explicit unresolved effects. Controlled general replay, quota management, CDC, OTel, alerting, IAM and protected audit design-only. |
+| Implementation | Go modular monolith, common narrow typed organization-reader port and capability-specific adapters, fake fixtures. PDF-minimum test cases + decisive uncertain-write/concurrency checks. No broad reverse CRUD, lead/contact sync, production infrastructure. |
 
-## Agreed implementation details
+## Review findings disposition
 
-- Go, small modular monolith, ports and adapters; fake Salesforce and HubSpot implementations.
-- Inbound adapter normalizes a vendor change to a canonical event. Ingestion durably accepts/deduplicates it, then an explicitly invoked processor handles pending work. There is no background scheduler in the slice.
-- The processor checks authoritative current deal state when necessary, resolves identity, reads destination lifecycle, and performs a targeted idempotent update. Stale, unknown, or ambiguous inputs do not cause destructive writes.
-- Retry transient failures with bounded attempts and backoff, respecting available rate-limit hints. After an uncertain write, re-read the desired target state before attempting another write. No distributed transaction spans PostgreSQL and the external vendor. Persistent retry state, 3 attempts including initial, backoff/hints, controlled replay for blocked/dead-letter only.
-- A successful local transaction records the business decision and planned publication in the outbox. Publication is at least once in the production design; consumers deduplicate stable event IDs. Demo publication is local and does not simulate broker durability.
-- Public read: GET /v1/organizations/{organizationId}/lifecycle; return the confirmed canonical lifecycle assessment, policy/version, and timestamp. No direct vendor IDs.
-- Consumed event: DealOutcomeChanged (canonical deal/organization IDs, outcome, event ID, schema version and occurrence time). Published event: OrganizationLifecycleChanged (canonical organization ID, previous/current stage, policy, reason, stable event ID). First establishment may publish a change from no prior canonical assessment; a previously confirmed unchanged stage is a genuine no-op. See CONTRACTS-OPERATIONS.md for v1 envelope fields, revision and failure semantics.
-- The canonical design includes Organization, Person, Affiliation, Lead, Deal, and LifecycleAssessment, together with separate commercial evidence facts; the runnable workflow uses only the fields necessary for closed-won. Salesforce-owned profile values are not overwritten by marketing input; marketing qualification is independent.
-- Map recognized vendor stages into coarse lifecycle and deal outcomes; preserve differences as qualification facts where available. Maps that cannot be reversed without additional context remain unsupported or explicitly lossy. Unknown vendor enum values are not silently mapped into a known stage.
-- Job-description alignment: the PBC uses the same concepts as shared orchestration, canonical schema governance, event backbone, idempotency, safe replay, and operational readiness; the assignment does not require building the whole platform.
-- Treat ordered source versions as authoritative where available; do not compare vendor replay IDs numerically. Reconcile from current state after retention gaps. Production scheduling, distributed workers, and full resynchronization are described, not built.
+| Theme (Luna L / Sol S finding) | Resolution |
+|---|---|
+| Identity proof L1/S2; tenant scope S5 | Approved link only, deterministic candidate search and approval_required/ambiguous exception, configured pair and scoped uniqueness. |
+| Transition ordering L2/S3; eligibility L13 | Explicit fixture open→won initiates current-state reconciliation; do not claim transition identity. Noneligible input documented, missing flags distinct, production approval. |
+| Uncertain write and redirected replay L3/L8/S9 | Durable frozen intent before dispatch, recover exact target first, recheck Sales and link; explicit reconciliation_required, no blind retry/redirect. |
+| Single processor L4/S4 | Pinned direct PostgreSQL session advisory lock; reject second processor, fail closed on loss, external fencing not promised. |
+| Authority and semantics L5/S1/L11/S7 | Provisional policy approval, last observed projection, stale/override handling, consistent policy object, basis deal_won vs reason/observed stage, Lead.status nullable. |
+| Vendor-specific effects/config L6/L12/S6 | Fixture-only values, distinguish Other/omitted/unset/custom, validate metadata/order and portal writers/contact sync before production. |
+| Ingress/checkpoints L7 | Atomic stable scoped ingress identity and payload, durable quarantine, contiguous checkpoint advance; replay cursor not dedup ID. Production only. |
+| Scope L9/L17/S8 | Minimum plan; common narrow reader, design-only entity/mappings, optional HTTP, no publisher or general replay CLI, required decisive test cases. |
+| Outbox L10 | Committed row CLI inspection, no pretend ack. Production broker ack and stable ID, snapshot-consumer gap handling, separate transition-specific contracts. |
+| Quota and ops L14/L15 | Both vendor account budgets, defer account-wide quota, status and unresolved effect; production owner/freshness/backlog and write-pause procedures. |
+| Scale L16/S10 | Workload/call mix and per-account quotas before workers, linked/unlinked and backlog drain metrics, assign platform responsibilities; no throughput promise. |
 
-## Scope constraints
-
-The working code implements only closed-won. Contact and lead semantics, mappings, and evolution are documented; no bidirectional full sync, CRM user interface, production authentication, real credentials, infrastructure, or real customer data. Explicitly disclose AI use and all stubs/cuts.
-
-The decision to use PostgreSQL instead of SQLite was agreed after the scaling discussion. Local PostgreSQL is the default for reproducibility; Neon is optional and is not provisioned by this design work.
-
-Further agreed decisions: persistent retry/dead-letter and safe operator replay; application append-only audit, redacted structured logs and lightweight processing counters; production tracing, IAM, tamper-resistant storage, alerts and shared infrastructure are explicitly design-only. Scale horizontally per organization when measured bottlenecks justify it; no PBC boundary or consumer-contract rewrite.
-
-The concise reviewer design is [DESIGN.md](../../DESIGN.md). Detailed schema and governance: [mapping](PHASE-2-MAPPING.md); API/events and operations: [contracts](CONTRACTS-OPERATIONS.md); implementation and test handover: [plan](IMPLEMENTATION-PLAN.md).
+Detailed authoritative contracts: [DESIGN.md](../../DESIGN.md), [CONTEXT.md](../../CONTEXT.md), [mapping](PHASE-2-MAPPING.md), [contracts and operations](CONTRACTS-OPERATIONS.md). [Implementation plan](IMPLEMENTATION-PLAN.md) defines runnable minimum; detailed production behavior is not extra build scope. Actual README must disclose built/stubbed/cut and AI use.
