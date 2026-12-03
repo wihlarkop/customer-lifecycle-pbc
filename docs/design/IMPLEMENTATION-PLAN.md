@@ -1,79 +1,47 @@
-# Codex implementation handover — closed-won vertical slice
+# Codex implementation handover — revised minimum slice
 
-**Status:** design approved; no application code is implied by these documents. Implement the small runnable slice, not the full capability or Fusion platform. Read [DESIGN.md](../../DESIGN.md), [CONTEXT.md](../../CONTEXT.md), [mapping appendix](PHASE-2-MAPPING.md), and [contracts/operations](CONTRACTS-OPERATIONS.md). If implementation reveals a design conflict, prefer the assignment's required narrow behavior and record the deviation. Do not add features to compensate for missing guarantees.
+**Status: design-only; no source code yet.** Reviewer feedback narrowed the slice and corrected identity, trigger and recovery semantics. Read [DESIGN.md](../../DESIGN.md), [CONTEXT.md](../../CONTEXT.md), [mapping appendix](PHASE-2-MAPPING.md), [contracts/operations](CONTRACTS-OPERATIONS.md). This plan defines the runnable acceptance boundary. Design-only appendices are not a feature backlog.
 
-## Acceptance scope and constraints
+## Hard scope / non-goals
 
-- Go modular monolith; typed canonical domain; common adapter interface and capability-specific ports; two fake CRM adapters only, with both inbound mapping and outbound native translation. No vendor-native record or identifier escapes the adapter/private identity repository into business logic or public APIs.
-- **PostgreSQL from day one** (not SQLite); SQL migrations and one persistence implementation. Reproducible local PostgreSQL (e.g. a small Docker Compose service or existing instance); optional Neon via DATABASE_URL supplied separately by candidate. Avoid requiring cloud/network credentials for reviewer or tests. Use dedicated disposable test DB/schema, never reset a shared DB. Never commit credentials or real customer data.
-- Durable inbox and local processor, transactional outbox, audit, cross-reference, assessment. Single processor/no background scheduler or external message broker. CLI fixtures and workflow simulation, read-only canonical API, local canonical event sink.
-- ONLY Salesforce Opportunity open→won triggers eligible HubSpot Company lifecycle promotion. No create/merge, no contacts/leads sync, no full bidirectional sync, no UI, no live CRM, no production auth or deployment infrastructure. Design-only scopes remain clearly marked.
-- Fake adapters simulate vendor-native record shapes and realistic 429/quota, timeouts (including applied-write/lost response) and 5xx, controllable deterministically. Real vendor API calls are out of scope.
+- Go modular monolith, validated typed canonical domain, two fake CRM adapters behind common OrganizationReader port plus narrow DealReader/LifecycleWriter/candidate operations. Both adapter translations to/from canonical values; raw vendor payloads/IDs confined to adapter/private cross-reference metadata.
+- PostgreSQL only; simple migrations, local disposable DB (Compose or pre-existing local Postgres), optional user-provided Neon direct non-pooled DATABASE_URL. Never commit credentials; avoid hosted dependency in tests and destructive shared DB reset.
+- Single configured Salesforce org–HubSpot portal pair and provisional policy customer-lifecycle v1; one known B2B new-business eligible open→won fixture. Seed existing approved scoped identity link (not completed business state), plus unlinked test candidates. Domain is evidence only; even one unapproved candidate blocks mutation.
+- Thin workflow: accept/dedup inbox, acquire direct PostgreSQL session lock, reread current authoritative deal, approved identity, read target, persist frozen write intent before one direct Company lifecycle patch, verify/reconcile ambiguous effect against original target first, commit assessment/inbox/audit/outbox atomically. No blind retry, skip or new-target write after an uncertain effect; block fresh mutations for the affected organization until reconciliation. Retry definite transient failure within bounded budget. No downgrade.
+- Local consumer inspects canonical projection/event; CLI can satisfy runnable read demonstration. Read-only HTTP GET is designed and optional if time remains. Persist committed outbox; do not claim delivery/ack or implement dispatcher. Simple audit/status query and structured log. No general replay CLI, full crash/restart simulation, extensive counters/telemetry, account quota management, CDC connector, real vendor integration, UI, auth, deployment, contact/lead sync, profile reconciliation or new services.
 
-Suggested modules (adapt to Go conventions; avoid needless abstraction):
-| Module | Responsibility |
+## Implement in order (4–6 focused hours total for assignment)
+
+1. **Foundation / mappings (~45–60 min).** Define canonical UUID/stage/outcome/event validation, common read port and narrow capabilities; fixture-native shapes, explicit mappings incl. lossy/unknown; PostgreSQL migrations/constraints, synthetic approved link and records. No generic CRUD or extra domain classes for design-only contacts/leads. One fixed scope.
+2. **Working happy path (~60–90 min).** CLI simulates open→won; atomic stable ingress, lookup approved link, exact target read and targeted promotion, one confirmed projection/change event and audit. Stage revision and stable event ID. Print canonical state/outbox to independent consumer; read API optional later. Do not fake success by seeding output.
+3. **Correctness (~60–90 min).** Persistent status/attempt/next-at, competing processor rejection via pinned direct session advisory lock, blocked candidate handling; write intent freezes exact link revision/policy/desired stage before dispatch. Simulate applied-write/lost-response, retry by reading original target before reevaluating Sales; recover without extra PATCH when eligible. Reopened or unresolved effects become reconciliation_required, retain intent/audit and block fresh mutations for that organization. No long transaction during external call; no remote atomicity claims. Verify required tests. Keep fake vendor state alive independently of recreated workflow/PG transaction (in-memory fixture may survive within test process); explicitly disclose if OS-process restart not tested.
+4. **Verification and reviewer experience (~45–60 min).** Clean reproducible run, build and Go tests incl. PG integration tests; simple audit query by event/org, concise README one page, actual cuts/stubs and AI/tool sources. If time remains add the already-designed GET transport and one or two additional tests. No unrequested infrastructure. Trim DESIGN.md against the roughly 2–3 page request once code is real. Reserve time for candidate technical defense.
+
+## Required automated acceptance (minimal, combine table-driven cases)
+
+| Case | Observable acceptance |
 |---|---|
-| canonical | Named types/enums/value validation, canonical commands/events and projection |
-| application | Ingress, identity policy, lifecycle workflow, retry/replay and outbox |
-| ports | Canonical adapter/store/clock contracts |
-| adapters/salesforce, adapters/hubspot | Private native fixtures, mappings, scoped identity lookups, error translation; common org port |
-| persistence/postgres | Migrations, durable constraints and short atomic transactions |
-| cmd/pbc, read API, local consumer | Composition, seed/process/drain/audit/replay, one HTTP GET |
+| Mapping | SF maps valid open/won/lost and rejects missing/inconsistent flags; HS subscriber and lead collapse to prospect (lossy); unknown/custom or omitted lifecycle does not become unset; canonical read and customer patch translate to native only in adapters. |
+| Happy path | Explicit open→won event; authoritative eligible current win; approved scoped link; one native property PATCH; confirmed observed customer, revision 1, one stable canonical outbox row, no unrelated direct write; independent consumer reads canonical data only. |
+| Duplicate | Same delivery twice resolves same event ID and state; no additional PATCH, link, revision or outbox. Same ID/different content rejected (combine with dedup test). |
+| Blocking conflict / matching | Existing approved link selected deterministically; unlinked multi-domain-match blocked (one candidate also approval_required); no mutation/new link, observable reason. |
+| Retry / uncertain write | Fake HubSpot applies customer then returns timeout; persisted intent and retry due state; original target verified after fresh workflow invocation, eligible Sales reread, no second PATCH, final one assessment/outbox. |
+| Reopened deal after uncertain dispatch | Same scenario but Sales now not won; original target still observed customer; reconciliation_required, preserve intent/audit, do not skip, claim success, auto-downgrade or emit a false success event. |
+| Local concurrency / atomicity | Second mutating invocation cannot acquire same lock while first holds it; result transaction atomically persists projection, inbox, audit, outbox (test rollback or invariant if feasible). |
 
-## Incremental work plan
+Use injected clock/failure script to make retries deterministic. One realistic failure is required by PDF; applied timeout meets it. If time permits test pre-write 429 retry, stale non-won before dispatch, customer no-op/advocate preserved and first confirmation, blocked unknown stage, changed link after dispatch and a minimal GET. These are supplementary; do not promise unverified tests. If implementation time runs short, preserve correctness invariants and PDF-required cases; document every cut honestly. A design claim is not a test result.
 
-Timebox against the assignment's 4–6 focused hours; get the working vertical slice first. Order matters more than perfect abstractions.
+## Reviewer instructions / README outline
 
-### 1. Contract, fixtures and storage foundation
-Define typed, validated canonical UUIDs/stages/deal outcomes, event envelopes, mapping functions and adapter ports. Set up local PG connection/migrations and fixture workspace. Persist stable source delivery keys/canonical identity links. Write focused table-driven tests for both directions of supported mappings and rejected values. Use fixture-specific industry/pipeline configuration, not global assumptions.
-**Exit:** two adapters can return canonical organizations from native fixtures; Salesforce maps won evidence; HubSpot serializes the targeted canonical customer patch; tests show lossy and unknown values explicitly.
-
-### 2. Happy-path tracer bullet
-Seed synthetic Sales account/deal open, Marketing company with matching domain/earlier lifecycle; simulate open→won event through Salesforce ingress. Persist inbox, re-read current Sales deal, bind deterministic unique match, apply one lifecycle patch, confirm projection, complete inbox/audit/outbox transaction. Expose GET endpoint and drain outbox to local consumer.
-**Exit:** one reproducible command demonstrates before/after, canonical API/event, stable IDs and audit; no unrelated writes or vendor ID leakage.
-
-### 3. Reliability and conflict behavior
-Implement deduplication, conflicting event content, stale/current-state checks, field-scoped conflict, unknown/ambiguous mapping, zero/multiple/prelinked identity cases, retries with persisted attempts/due timestamps, lost-response verification, recovery and controlled replay. Test database invariants and transaction rollback/restart behavior. Local publish retries preserve stable IDs. Keep one sequential processor.
-**Exit:** required happy/duplicate/conflict/retry cases pass; uncertain write leads to no unnecessary repeat, durable state can be inspected/recovered, and operator can replay corrected failed work without discarding history.
-
-### 4. Reviewer experience and verification
-Make run/test commands copy-pasteable; seed only synthetic vendor-side data, never pre-insert a successful PBC assessment. Include one read API request with actual demo organization ID and independent consumer demonstration. Keep fake state across restart/replay or explicitly demonstrate persistent fake workspace. Add structured redacted slog, counters/diagnostics and runbook commands. Run formatting, Go build/test (including integration tests against local disposable PostgreSQL), and demo from clean local state. Report actual commands/results, never claim an unrun test passed.
-**Exit:** README one page with setup/run/test, built/stubbed/cut, three risky assumptions, and honest tools/docs/AI disclosure. Review DESIGN.md against actual implementation; if necessary trim design to the requested roughly 2–3 pages and keep appendices as supporting planning docs, not extra mandatory deliverables.
-
-## Test acceptance matrix
-
-| Scenario | Observable acceptance |
-|---|---|
-| Happy path | open→won is normalized, one cross-reference binds to matching company; only lifecycle patch; confirmed customer, revision 1, one outbox event, audit, consumer reads canonical values |
-| Duplicate delivery | Same ingress key/event ID and content; no duplicate patch/outbox/identity or revision; completed state returned |
-| Same ID/different payload | Reject conflict, original preserved, audit |
-| Exact normalized domain | www/case/trailing dot normalization; no fuzzy/subdomain matching; zero/multiple candidates blocked, no new company |
-| Existing identity | Reuse scoped link; missing/contradictory link or target linked elsewhere blocked; never rebind |
-| Field conflict | Different configured Industry observations audited, Sales authority preserved; independent valid lifecycle proceeds; neither profile overwritten |
-| Enum mappings | SF flags open/won/lost, invalid flag combination rejected; custom renamed stage with valid flags; HS subscriber/lead collapse, qualified context distinction, ambiguous reverse refuses, unknown/custom stage blocked, empty distinct from unknown |
-| Forward-only | Earlier/unset→customer; already customer no patch, advocate preserved; first confirmed state publishes once even without write; later same stage no event; confirmed regression blocked |
-| Stale input | Current source not won or organization mismatched; no mutation, skip/block respectively |
-| Both fake vendor failures | Controllable 429, 5xx, timeout on reads; classify vendor-specific quota/auth correctly; persisted bounded retry and hint-aware timing tested using fake clock |
-| Uncertain update | Target applies patch then timeout; retry reads actual target; no double apply; one confirmed event |
-| Retry exhaustion/replay | Durable dead_letter or blocked; operator correction then replay same ID; audit history retained; completed event replay no-op/refused |
-| Crash window | Simulate failure after external write/before final transaction; restart against same state, verify target, complete once; failed local transaction leaves no half assessment/outbox |
-| Outbox drain | On unacknowledged publication retry stable event ID; consumer deduplicates; org/revision uniqueness |
-| HTTP | 200 canonical snapshot, 400 invalid UUID, 404 no assessment, no vendor calls or identifiers. |
-
-Prioritize core guarantees/tests over polish. If time-box forces cuts, explicitly list them, keep the closed-won happy path and required duplicate/conflict/retry/mapping tests, and never represent design-only features as implemented. Avoid adding an ORM, registry server, broker, Kubernetes, real adapter or telemetry platform.
-
-## Recommended demo and README outline
-
-- Requirements: Go, PostgreSQL locally (or optional compatible DATABASE_URL), precise commands for migration/start/test.
-- Example make demo / make test (or equally simple documented Go commands). Demo output should show synthetic input, explicit event transition, target before/after, canonical event, assessment and correlation audit; state how to start/read the HTTP endpoint.
-- Operator commands for processing due work, audit by event/org, replay with reason, and outbox drain. Explain safe reset of only disposable local demo/test state.
-- Built/stubbed/cut; three riskiest assumptions: one B2B account per organization and unique domain matching, approved won→customer policy (not signed/paid), eventual consistency and non-atomic remote writes under external concurrent changes.
-- State which external docs/tools used and that AI helped design/implementation; candidate reviews decisions and can explain code. Do not imply production readiness, real connectivity or tamper-proof audit beyond verified slice.
+- Go + local PostgreSQL requirements and copy-pasteable commands (e.g. make demo, make test or equivalent). No Neon account for reviewer. Use dedicated local demo/test DB/schema.
+- Show native fixture state before/after, normalized event, approved link, audit/status/intent, stable committed canonical event and consumer read. If GET built, show URL with actual demo UUID; otherwise state HTTP transport designed, CLI demonstrates contract.
+- Built, stubbed, cut; three riskiest assumptions: approved scoped identity evidence and one B2B account per org; provisional won policy / no contract-payment assertion; consistency and uncertainty of external mutations, including portal automation. Fakes only.
+- Honest tools/documentation/AI note (ChatGPT design collaboration, two independent AI reviewer passes, Codex implementation if used; candidate verifies and can defend). State actual test commands/results, not simulated claims. Review DESIGN.md and appendix for any deviating implementation, including runtime cut.
 
 ## Interview follow-up (candidate review, not features)
 
-Prepare to defend: least certain boundary (identity/account assumption and lifecycle approval); future Salesforce Leads and HubSpot overwriting Industry (field authority, mapping and lead policy); first two weeks stabilizing a messy script (inventory facts/owners, capture baseline failures, characterize with tests and observability, introduce adapters incrementally); two teams adopting the capability (contract/ownership alignment, compatibility and consumer tests, migration); competing customer definitions (business stewards choose policy per context, preserve signed/purchased/won evidence separately). Keep discussion grounded in actual code and explicitly documented cuts.
+Defend least certain boundary (identity evidence/account and lifecycle policy); adding Salesforce Leads while HubSpot overwrites Industry (authority and explicit vocabulary); first two weeks stabilizing patched sync script (inventory facts/owners and writers, baseline failures, characterize tests/audit, then migrate incrementally); two teams adopting (contract ownership, migration, versioning and consumer tests); signed-contract vs completed-purchase customer definitions (business stewards choose explicit policy; preserve facts separately). Explain especially applied-write/lost-response + reopened deal and why a unique domain cannot authorize a mutation.
 
-## Copy/paste prompt for Codex
+## Copy/paste prompt for Codex (implementation only after design review)
 
-Implement the DoiT take-home **closed-won vertical slice** in this existing private repository. Treat DESIGN.md, CONTEXT.md, docs/design/PHASE-2-MAPPING.md, CONTRACTS-OPERATIONS.md and this plan as the approved design. Use Go and PostgreSQL only; local PostgreSQL must be reproducible for reviewers, Neon optional via env. Build the small end-to-end workflow first, then required reliability/mapping tests, audit/replay/outbox and read API. Follow typed canonical contracts, common fake adapters, source-of-record boundaries, deterministic identity, forward-only lifecycle and stated guarantees. No live vendor calls, real data, new repo, hosted deployment or new feature scope. Do not expose secrets. Verify build, tests and demo, write the one-page README with honest AI/tools/stubs/cuts, and review DESIGN.md for consistency and size. Keep changes in this repository and report exact verification results and any design deviations for Wihlarko to review. Do not submit the assignment externally.
+Implement the DoiT take-home **minimum closed-won vertical slice** in this existing private repository. Read DESIGN.md, CONTEXT.md and docs/design/PHASE-2-MAPPING.md, CONTRACTS-OPERATIONS.md, IMPLEMENTATION-PLAN.md. Follow the revised acceptance boundary; do not implement production-only design. Go + PostgreSQL (local for reviewer, optional Neon direct connection). Use an approved scoped cross-reference, canonical typed fake adapters, notification-triggered current-state reconciliation, durable dedup/inbox, frozen write intent, direct session advisory lock, read original target first on uncertainty, explicit reconciliation_required, and atomic local assessment/inbox/audit/outbox. Preserve the narrow required test matrix, one reproducible demo/consumer read, and honest one-page README. Runtime HTTP is optional after core correctness; no dispatcher, general replay CLI, production platform, vendor credentials, new repo or external submission. Never claim tests or delivery you did not verify. Record actual results/cuts/design deviations and do not broaden scope.
