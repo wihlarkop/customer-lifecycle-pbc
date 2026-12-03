@@ -100,12 +100,22 @@ func processDemo(ctx context.Context, cfg config, logger *slog.Logger) (_ demoRe
 	eventID := fixture.ingress.Event.EventID
 	work, err := session.Work(ctx, eventID)
 
-	report := demoReport{}
-	switch {
-	case errors.Is(err, ports.ErrNotFound):
+	missing := errors.Is(err, ports.ErrNotFound)
+	if err != nil && !missing {
+		return demoReport{}, err
+	}
+	if missing {
 		if err := session.SeedLink(ctx, fixture.link); err != nil {
 			return demoReport{}, err
 		}
+	}
+
+	report := demoReport{PreviouslyCompleted: work.Status == ports.Succeeded}
+	processable := work.Status == ports.Pending || work.Status == ports.Processing || work.Status == ports.RetryWait
+	// A new CLI invocation has fresh vendor fixtures. Only work with no
+	// possible outstanding effect can safely use them.
+	canResume := processable && (work.Intent == nil || work.Intent.Completion == ports.CompletionNoEffect)
+	if missing || canResume {
 		report.Fixture = &fixtureTrace{}
 		report.Fixture.Before, err = fixture.snapshot(ctx, cfg.scope)
 		if err != nil {
@@ -126,10 +136,6 @@ func processDemo(ctx context.Context, cfg config, logger *slog.Logger) (_ demoRe
 			return demoReport{}, err
 		}
 		report.Fixture.Patches = fixture.marketing.Patches()
-	case err != nil:
-		return demoReport{}, err
-	default:
-		report.PreviouslyCompleted = work.Status == ports.Succeeded
 	}
 	logger.Info("fixture reconciliation", "event_id", eventID, "status", work.Status,
 		"attempt", work.Attempt, "reason", work.Reason, "previously_completed", report.PreviouslyCompleted)
