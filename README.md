@@ -14,7 +14,7 @@ docker compose run --rm app audit --event 4020bbba-8245-5e78-80d5-e347304162b7
 docker compose run --build --rm tests
 ```
 
-Help: `docker compose run --rm --no-deps app --help` after building. Data commands emit JSON on stdout, diagnostics on stderr.
+Help: `docker compose run --rm --no-deps app --help` after building. Data commands emit JSON on stdout, diagnostics on stderr. If database startup interrupts migration, wait for `db` to be healthy and rerun `migrate` before `demo`.
 
 A fresh demo shows open → won, lead → customer, one approved link, one fixture PATCH, five audit entries, customer revision 1 and one committed outbox event. Duplicate delivery returns the same receipt; a completed rerun reads stored results. The CLI can resume before dispatch. Inspect the audit for a possibly outstanding write after interruption: each CLI invocation has fresh CRM fixture state.
 
@@ -54,4 +54,4 @@ Tests require a separate local `lifecycle_test` database, apply migrations in is
 
 Start with [DESIGN.md](DESIGN.md) and [CONTEXT.md](CONTEXT.md). Further detail: [decisions](docs/design/architecture-decisions.md), [model and mappings](docs/design/canonical-model-and-mapping.md), [contracts and operations](docs/design/contracts-and-operations.md), [implementation guide](docs/development/implementation-plan.md).
 
-ChatGPT helped draft the design, and independent AI reviewers examined it. Codex implemented the slice and ran the checks above. Candidate review is pending.
+The candidate made and discussed the design decisions with ChatGPT; independent AI reviewers examined the design and implementation. Codex implemented the slice and ran the checks above. The candidate personally ran the Docker Compose demo twice and the automated test suite in an isolated Compose project, confirming one fixture PATCH after duplicate delivery, unchanged revision and outbox on rerun, and passing contract and PostgreSQL integration tests.
