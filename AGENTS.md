@@ -2,7 +2,7 @@
 
 ## Mission and start gate
 
-Implement only the agreed DoiT take-home minimum runnable slice in this existing repository. This repository is currently design-only. The dependency stack is approved in the implementation plan. Do not start implementation until the candidate explicitly requests implementation.
+Keep changes within the implemented DoiT take-home minimum runnable slice. The approved stack includes Cobra and Docker-based local execution as documented in the implementation plan. New implementation requires the candidate's explicit request.
 
 Read these documents before writing code:
 - [DESIGN.md](DESIGN.md)
@@ -41,8 +41,9 @@ Use a disposable local test DB with TEST_DATABASE_URL, never fall back to demo/h
 
 ## Dependencies and security
 
-- Use the approved dependency table in the implementation plan: native pgx/v5 and parameterized raw SQL; Goose v3 for embedded SQL migrations; google/uuid; Viper for configuration; standard flag, log/slog, testing and manual constructor injection. Chi v5 + net/http only if the optional read-only REST transport is built. No sqlc, ORM, separate database driver, Cobra or unapproved libraries.
-- Root `main.go` is the **only executable entry point**. Dispatch the migration, demo, read/audit and optional serve commands from it, then delegate to internal packages. No business logic in main.go or alternate cmd/*/main.go binaries.
+- Use the approved dependency table in the implementation plan. It includes native pgx/v5 with parameterized raw SQL, Goose v3, google/uuid, Cobra, Viper, log/slog, testing and manual constructor injection. Additional libraries require candidate approval.
+- Root `main.go` is the **only executable entry point**. Define Cobra's `migrate`, `demo`, `read` and `audit` commands in `internal/cli/`. Preserve JSON output, structured diagnostics and help without database access. Keep business logic in the existing workflow packages.
+- Docker Compose is the default local reviewer path. Run the app as a one-shot non-root container and keep the test database separate. The test runner shares the test database's network namespace so the loopback-only guard still applies. Retain the host-Go path.
 - Explicit Goose migration command; use the pgx stdlib bridge for migration only, not for the pinned session mutator. No runtime auto-migrations, destructive reset or concurrent migration and processing. Local tests use the same migration files on a dedicated test DB.
 - Load configuration through a single Viper instance with explicit bound keys; optional local .env, environment overrides, typed validation. Keep real .env files out of git and never log DSNs.
 - Coordinator verifies supported, security-patched compatible versions and pins exact module versions in go.mod/go.sum in wave 0. Do not install packages or add new direct dependencies before the implementation start gate; subsequent dependency additions require candidate approval. Do not commit tokens, URLs containing credentials, or real customer data. Local reviewer setup must not depend on Neon or a hosted account.
