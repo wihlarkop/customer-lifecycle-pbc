@@ -7,9 +7,9 @@ Keep changes within the implemented DoiT take-home minimum runnable slice. The a
 Read these documents before writing code:
 - [DESIGN.md](DESIGN.md)
 - [CONTEXT.md](CONTEXT.md)
-- [Decisions](docs/design/PHASE-2-DECISIONS.md) and [mapping](docs/design/PHASE-2-MAPPING.md)
-- [Contracts and operations](docs/design/CONTRACTS-OPERATIONS.md)
-- [Implementation plan](docs/design/IMPLEMENTATION-PLAN.md), including its acceptance matrix
+- [Architecture decisions](docs/design/architecture-decisions.md) and [Canonical model and vendor mapping](docs/design/canonical-model-and-mapping.md)
+- [Contracts and operations](docs/design/contracts-and-operations.md)
+- [Implementation scope and development guide](docs/development/implementation-plan.md), including its acceptance matrix
 
 The implementation plan defines the runnable scope; production-only designs are not a feature backlog. Timebox the take-home to 4–6 focused hours. Do not broaden scope or change agreed domain semantics.
 
@@ -31,7 +31,7 @@ The implementation plan defines the runnable scope; production-only designs are 
 - Use a direct, pinned PostgreSQL session advisory lock for the single cooperating mutator; short transactions, no lock-session reconnect or finalization after losing ownership. No external fencing/atomicity promise.
 - Freeze exact target and policy intent durably before dispatch. Distinguish credible terminal completion from observed desired stage. Read the original target first on recovery; block unresolved effects and never blind retry/redirect/downgrade.
 - Atomic local finalization of assessment, inbox, audit and committed outbox; no claim of delivery. Same-stage observations preserve stage revision, basis and stageConfirmedAt.
-- Required CLI consumer demonstration; HTTP only if core acceptance is verified and time remains.
+- Required CLI consumer demonstration; HTTP remains design-only unless the candidate explicitly expands scope.
 
 ## Test strategy and verification
 
