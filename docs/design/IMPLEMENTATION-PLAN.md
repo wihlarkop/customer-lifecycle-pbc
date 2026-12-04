@@ -31,7 +31,7 @@ Budget wall-clock time using parallelism: foundation ~30–45 min; concurrent co
 
 ## Approved dependency and project conventions
 
-Use a small, explicitly approved stack. Target Go 1.26 (patched release; use a newer supported toolchain if required by the resolved library versions) and PostgreSQL 16 or newer. Local PostgreSQL via Docker Compose is the reviewer default; no hosted database account required.
+Use a small, explicitly approved stack. Target Go 1.26 or newer with a supported patched toolchain and PostgreSQL 16 or newer. Docker Compose is the reviewer default for both the Go commands and PostgreSQL. Host Go with local PostgreSQL remains supported.
 
 | Component | Selected dependency / approach |
 |---|---|
@@ -40,12 +40,13 @@ Use a small, explicitly approved stack. Target Go 1.26 (patched release; use a n
 | UUIDs | `github.com/google/uuid` for canonical UUID generation/parsing; never use raw vendor IDs as canonical IDs. |
 | Configuration | `github.com/spf13/viper` (v1); one instance at startup, explicit `BindEnv` for known keys, optional local `.env` read as envfile, actual environment variables take precedence. Validate required fields; pass typed config to constructors, no Viper globals in domain/workflow. Commit only `.env.example` with placeholders/local non-secret examples; ignore real `.env` and never log the DSN. |
 | REST (optional) | `github.com/go-chi/chi/v5` with standard `net/http` handlers and `encoding/json`. Read-only canonical GET defined in DESIGN.md, bind locally by default. Add Chi to go.mod only if the HTTP transport is actually implemented after core acceptance. No new write endpoints. |
-| CLI / entrypoint | Root `main.go` is the only executable entry point (one binary). Standard `flag` and subcommand dispatch (`migrate`, `demo`, canonical read/audit commands as needed; `serve` only if HTTP is implemented). No Cobra and no separate `cmd/*/main.go` binaries. |
+| CLI / entrypoint | Root `main.go` is the sole executable entry point. `github.com/spf13/cobra` defines `migrate`, `demo`, `read --org` and `audit --event` in `internal/cli/`, with argument validation and help available without database access. |
+| Local execution | Multi-stage Docker build with a non-root app image and one-shot Compose app and tests services. Tests share the test DB network namespace and connect over loopback to a database separate from the demo. |
 | Logging | Standard `log/slog`, structured event/operation status and correlation fields with secrets excluded. |
 | Automated acceptance | Standard `testing`; real PostgreSQL integration and fake CRM adapter contracts, no separate unit-test suite, Testify or Testcontainers. |
 | Dependency injection | Manual constructor injection; no DI framework. |
 
-All commands enter through root `main.go`, which loads/validates configuration, wires dependencies, handles command selection and lifecycle/error exit, and delegates to internal packages. Do not put queries, mapping, handlers or workflow/business logic in main.go. Keep SQL in the PostgreSQL persistence package and migration files, demo fixtures separate from schema migrations, and the optional HTTP transport out of the domain. Suggested reviewer commands: `docker compose up -d`, `go run . migrate`, `go run . demo`; optional `go run . serve`. Document exact working commands and canonical read/audit usage once built. Migrations must be explicitly run before demo or service startup; the integration test suite may apply the same migrations to its dedicated local test database.
+Root `main.go` delegates to `internal/cli/`, which selects the command, loads typed Viper configuration for database operations and wires dependencies. Keep queries and business logic in the existing packages. Run `docker compose run --build --rm app migrate` before `docker compose run --rm app demo`. Run the existing suites with `docker compose run --build --rm tests`. The integration suite applies the same migrations to schemas in its dedicated local test database. The README documents canonical reads, audit and host-Go commands.
 
 Foundation coordinator must verify supported/security-patched release tags and pin compatible exact versions in go.mod/go.sum (including transitive resolution; do not use floating latest in reproducible commands), run module resolution and share the resulting dependency baseline. Use the approved libraries only. Do not introduce sqlc, ORM, additional PostgreSQL drivers, new frameworks, broker, telemetry stack or other dependencies without candidate approval. The foundation is established only after the candidate explicitly directs implementation.
 
@@ -72,7 +73,7 @@ Use injected clock/failure script to make retries deterministic. One realistic f
 
 ## Reviewer instructions / README outline
 
-- Go + local PostgreSQL requirements and copy-pasteable commands (e.g. make demo, make test or equivalent). No Neon account for reviewer. Use dedicated local demo/test DB/schema.
+- Copy-pasteable Docker Compose commands and a host-Go alternative. Use dedicated local demo and test databases.
 - Show native fixture state before/after, normalized event, approved link, audit/status/intent, stable committed canonical event and consumer read. If GET built, show URL with actual demo UUID; otherwise state HTTP transport designed, CLI demonstrates contract.
 - Built, stubbed, cut; three riskiest assumptions: approved scoped identity evidence and one B2B account per org; provisional won policy / no contract-payment assertion; consistency and uncertainty of external mutations, including portal automation. Fakes only.
 - Honest tools/documentation/AI note (ChatGPT design collaboration, two independent AI reviewer passes, Codex implementation if used; candidate verifies and can defend). State actual test commands/results, not simulated claims. Review DESIGN.md and appendix for any deviating implementation, including runtime cut.

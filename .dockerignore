@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!main.go
+!internal/
+!internal/**/*.go
+!internal/persistence/postgres/migrations/*.sql
+!tests/
+!tests/**/*.go
+
+**/.git
+**/.env*
+**/.work
+**/.worktrees
