@@ -1,6 +1,6 @@
 # Codex implementation handover — revised minimum slice
 
-**Status: design-only; no source code yet.** Reviewer feedback narrowed the slice and corrected identity, trigger and recovery semantics. Read [DESIGN.md](../../DESIGN.md), [CONTEXT.md](../../CONTEXT.md), [mapping appendix](PHASE-2-MAPPING.md), [contracts/operations](CONTRACTS-OPERATIONS.md). This plan defines the runnable acceptance boundary. Design-only appendices are not a feature backlog.
+This is the approved plan for the fixture-only implementation. See the [README](../../README.md) for the delivered slice and verification. Reviewer feedback narrowed the slice and corrected identity, trigger and recovery semantics. Read [DESIGN.md](../../DESIGN.md), [CONTEXT.md](../../CONTEXT.md), [mapping appendix](PHASE-2-MAPPING.md), [contracts/operations](CONTRACTS-OPERATIONS.md). This plan defines the runnable acceptance boundary. Design-only appendices are not a feature backlog.
 
 ## Hard scope / non-goals
 
@@ -47,7 +47,7 @@ Use a small, explicitly approved stack. Target Go 1.26 (patched release; use a n
 
 All commands enter through root `main.go`, which loads/validates configuration, wires dependencies, handles command selection and lifecycle/error exit, and delegates to internal packages. Do not put queries, mapping, handlers or workflow/business logic in main.go. Keep SQL in the PostgreSQL persistence package and migration files, demo fixtures separate from schema migrations, and the optional HTTP transport out of the domain. Suggested reviewer commands: `docker compose up -d`, `go run . migrate`, `go run . demo`; optional `go run . serve`. Document exact working commands and canonical read/audit usage once built. Migrations must be explicitly run before demo or service startup; the integration test suite may apply the same migrations to its dedicated local test database.
 
-Foundation coordinator must verify supported/security-patched release tags and pin compatible exact versions in go.mod/go.sum (including transitive resolution; do not use floating latest in reproducible commands), run module resolution and share the resulting dependency baseline. Use the approved libraries only. Do not introduce sqlc, ORM, additional PostgreSQL drivers, new frameworks, broker, telemetry stack or other dependencies without candidate approval. This documentation change does not create source files, go.mod or install packages; implementation starts only when the candidate explicitly directs Codex.
+Foundation coordinator must verify supported/security-patched release tags and pin compatible exact versions in go.mod/go.sum (including transitive resolution; do not use floating latest in reproducible commands), run module resolution and share the resulting dependency baseline. Use the approved libraries only. Do not introduce sqlc, ORM, additional PostgreSQL drivers, new frameworks, broker, telemetry stack or other dependencies without candidate approval. The foundation is established only after the candidate explicitly directs implementation.
 
 ## Testing policy
 
