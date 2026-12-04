@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: lifecycle_local
       POSTGRES_DB: lifecycle_demo
     ports:
-      - "127.0.0.1:55433:5432"
+      - "127.0.0.1:${LIFECYCLE_DEMO_PORT:-55433}:5432"
     volumes:
       - demo-data:/var/lib/postgresql/data
     healthcheck:
@@ -22,7 +22,7 @@ services:
       POSTGRES_PASSWORD: lifecycle_local
       POSTGRES_DB: lifecycle_test
     ports:
-      - "127.0.0.1:55434:5432"
+      - "127.0.0.1:${LIFECYCLE_TEST_PORT:-55434}:5432"
     volumes:
       - test-data:/var/lib/postgresql/data
     healthcheck:
@@ -30,6 +30,30 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+
+  app:
+    profiles: [reviewer]
+    build:
+      context: .
+      target: app
+    environment:
+      DATABASE_URL: postgresql://lifecycle:lifecycle_local@db:5432/lifecycle_demo?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+
+  tests:
+    profiles: [reviewer]
+    build:
+      context: .
+      target: tests
+    # Keep the integration suite's dedicated loopback database guard.
+    network_mode: service:test-db
+    environment:
+      TEST_DATABASE_URL: postgresql://lifecycle:lifecycle_local@127.0.0.1:5432/lifecycle_test?sslmode=disable
+    depends_on:
+      test-db:
+        condition: service_healthy
 
 volumes:
   demo-data:
